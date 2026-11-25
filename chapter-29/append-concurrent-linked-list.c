@@ -72,12 +72,6 @@ int main(void)
 	pthread_t thread_ids[num_cpus];
 	struct append_args_st thread_append[num_cpus];
 
-	/*
-	 * So that we can use this to indicate the end of
-	 * list (going backward).
-	 */
-	alloc_pool[0].prev = NULL;
-
 	struct list_st list = {
 		.head = alloc_pool,
 		.tail = alloc_pool,
@@ -200,4 +194,6 @@ static void append_node(
 
 	if (node != list->head)
 		node->prev = current_tail_node;
+	else if (node == list->head)
+		node->prev = NULL;
 }
