@@ -26,7 +26,14 @@ struct append_args_st {
 	unsigned key;
 };
 
+struct lookup_args_st {
+	pthread_mutex_t *lock;
+	struct node_st *node;
+	unsigned key;
+};
+
 static void *append_list(void *);
+static void *lookup_list(void *);
 
 static void append_node(
 	struct list_st *,
@@ -37,6 +44,7 @@ static void append_node(
 int main(void)
 {
 	long i, num_cpus;
+	unsigned lookup_key;
 	int retval;
 
 	num_cpus = sysconf(_SC_NPROCESSORS_ONLN);
@@ -46,6 +54,7 @@ int main(void)
 	}
 
 	pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
+	lookup_key = 8;
 
 	/*
 	 * node 1:
@@ -71,6 +80,7 @@ int main(void)
 	struct node_st alloc_pool[num_cpus];
 	pthread_t thread_ids[num_cpus];
 	struct append_args_st thread_append[num_cpus];
+	struct lookup_args_st thread_lookup[num_cpus];
 
 	struct list_st list = {
 		.head = alloc_pool,
@@ -117,11 +127,61 @@ int main(void)
 		}
 	}
 
+	for (i = 0; i < num_cpus; ++i) {
+		thread_lookup[i].lock = &lock;
+		thread_lookup[i].node = alloc_pool + i;
+		thread_lookup[i].key = lookup_key;
+
+		retval = pthread_create(
+			thread_ids + i,
+			NULL,
+			lookup_list,
+			thread_lookup + i
+		);
+		if (retval) {
+			num_cpus = i;
+			print_err(
+				retval,
+				__LINE__,
+				"pthread_create()"
+			);
+			break;
+		}
+	}
+
+	void *thread_id_key = NULL;
+	for (i = 0; i < num_cpus; ++i) {
+		retval = pthread_join(
+			thread_ids[i],
+			&thread_id_key
+		);
+		if (retval) {
+			print_err(
+				retval,
+				__LINE__,
+				"pthread_join()"
+			);
+			return 69;
+		}
+
+		if (thread_id_key)
+			break;
+	}
+
 	struct node_st *cursor = list.head;
 	while (cursor) {
 		printf("key: %u\n", cursor->key);
 		cursor = cursor->next;
 	}
+
+	if (thread_id_key)
+		printf(
+			"Key %u found in thread ID %lu\n",
+			lookup_key,
+			(pthread_t)thread_id_key
+		);
+	else
+		printf("Key %u not found\n", lookup_key);
 
 	return 0;
 }
@@ -172,6 +232,41 @@ static void *append_list(void *params)
 	}
 
 	return NULL;
+}
+
+static void *lookup_list(void *params)
+{
+	int retval;
+
+	struct lookup_args_st *args = params;
+	pthread_t thread_id_key = 0;
+
+	if (args->node->key == args->key) {
+		retval = pthread_mutex_lock(args->lock);
+		if (retval) {
+			print_err(
+				retval,
+				__LINE__,
+				"pthread_mutex_lock()"
+			);
+			return NULL;
+		}
+
+		thread_id_key = pthread_self();
+		printf("thread_id_key: %lu\n", thread_id_key);
+
+		retval = pthread_mutex_unlock(args->lock);
+		if (retval) {
+			print_err(
+				retval,
+				__LINE__,
+				"pthread_mutex_unlock()"
+			);
+			return NULL;
+		}
+	}
+
+	return (void *)thread_id_key;
 }
 
 static void append_node(
