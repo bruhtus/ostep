@@ -43,6 +43,7 @@ static void append_node(
 
 int main(void)
 {
+	struct node_st *cursor;
 	long i, num_cpus;
 	unsigned lookup_key;
 	int retval;
@@ -168,11 +169,8 @@ int main(void)
 			break;
 	}
 
-	struct node_st *cursor = list.head;
-	while (cursor) {
+	for (cursor = list.head; cursor != NULL; cursor = cursor->next)
 		printf("key: %u\n", cursor->key);
-		cursor = cursor->next;
-	}
 
 	if (thread_id_key)
 		printf(
