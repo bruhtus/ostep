@@ -240,3 +240,23 @@ Chapter 28:
      atomic operation will not generate core-to-core communication traffic. So
      the optimization on `test-and-test-and-set.s` will improve performance if
      the lock is highly contended across a lot of threads (?).
+
+Chapter 29:
+- Q: What make the data structure slow?
+- Q: How can the smaller threshold S (max local counter before transfer to
+     global counter) behaves like the non-scalable counter? (from "Scalable
+     Counting")
+  A: Let's say we have threshold S set to 1, which means that if the local
+     counter have 1 value, we will immediately transfer those value into the
+     global counter. So with threshold S set to 1, it's like we keep increment
+     the global counter directly instead of using the local counter to temporary
+     store some of the counter number before passing that to global counter.
+- Q: What is the difference using atomic data structure vs mutex lock/unlock?
+- Q: Is there any policy that provide guarantee about thread scheduling other
+     than real-time policies (FIFO and Round Robin)?
+- Q: Is there any difference setting the policy inside or outside the function
+     that the thread execute?
+- Q: If one of the thread creation failed, what should we do?
+- Q: If main() thread is on CPU core 10, and a new thread on the same process is
+     on CPU core 10 too. What would happen to those threads in the same CPU core 10?
+- Q: What happen with main() thread when we spawn new thread with pthread_create()?
