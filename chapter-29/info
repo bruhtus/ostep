@@ -1,0 +1,31 @@
+From the "Scalable Counting" on section 29.1:
+"Ideally, the threads complete just as quickly on multiple processors as the
+single thread does on one."
+
+Maybe the ideal scenario is that the multiple threads complete the task like
+a single thread complete the task on one processor?
+
+Approximate counter approach:
+- Each thread increment their local counter first (with local lock to make sure
+  that only one thread increment its local counter?).
+- There is global counter that store all the local counter from each thread
+  (with global lock to make sure that only one thread's local counter being
+  added into global counter?).
+- After the local counter added to the global counter, those local counter reset
+  the value to zero.
+
+From the "Scalable Counting" on section 29.1:
+"How often this local-to-global transfer occurs is determined by a threshold S.
+The smaller S is, the more the counter behaves like the non-scalable counter
+above; the bigger S is, the more scalable the counter, but the further off the
+global value might be from the actual count."
+
+The threshold S is the maximum number the local counter can have. And if these
+local counter hit those threshold, we need to add those number to global counter
+number (check figure 29.3).
+
+Concurrent Data Structures paper by Mark Moir and Nir Shavit:
+https://people.csail.mit.edu/shanir/publications/concurrent-data-structures.pdf
+
+B-tree data structure explanation:
+https://opendsa-server.cs.vt.edu/ODSA/Books/CS3/html/BTree.html
