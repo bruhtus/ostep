@@ -152,9 +152,11 @@ int main(void)
 
 	void *thread_id_key = NULL;
 	for (i = 0; i < num_cpus; ++i) {
+		void *id = NULL;
+
 		retval = pthread_join(
 			thread_ids[i],
-			&thread_id_key
+			&id
 		);
 		if (retval) {
 			print_err(
@@ -165,8 +167,8 @@ int main(void)
 			return 69;
 		}
 
-		if (thread_id_key)
-			break;
+		if (id)
+			thread_id_key = id;
 	}
 
 	for (cursor = list.head; cursor != NULL; cursor = cursor->next)
