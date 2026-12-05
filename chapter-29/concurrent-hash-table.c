@@ -127,7 +127,7 @@ int main(void)
 			/*
 			 * On linux, the failure condition for pthread_mutex_destroy()
 			 * is only when the mutex is currently locked, so let's try
-			 * unlock the mutext first and destroy the mutex.
+			 * unlock the mutex first and destroy the mutex.
 			 *
 			 * This is probably not an optimal solution, because we don't
 			 * know why the mutex is locked when trying to destroy the mutex.
