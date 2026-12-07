@@ -22,6 +22,7 @@ struct node_st {
 struct list_st {
 	struct node_st *head;
 	pthread_mutex_t mutex;
+	unsigned length;
 };
 
 struct hash_table_st {
@@ -34,18 +35,32 @@ struct thread_insert_args_st {
 	unsigned key;
 };
 
+struct thread_lookup_args_st {
+	struct node_st *node;
+	pthread_t *thread_id_key;
+	pthread_mutex_t *mutex;
+	unsigned lookup_key;
+};
+
 static void *thread_insert_main(void *);
+static void *thread_lookup_main(void *);
+
 static int hash_insert(struct list_st *, unsigned);
 
 int main(void)
 {
+	struct node_st *cursor, *placeholder_cursor;
 	struct hash_table_st table;
-	unsigned i, total_data;
+	pthread_t thread_id_key;
+	unsigned i, list_len, total_data, lookup_key, lookup_bucket;
 	int retval;
 
 	total_data = 16;
 	pthread_t thread_ids[total_data];
 	struct thread_insert_args_st thread_args[total_data];
+
+	lookup_key = 101;
+	lookup_bucket = lookup_key % BUCKETS;
 
 	/*
 	 * Each bucket use a list to prevent "collision", which is when
@@ -68,6 +83,7 @@ int main(void)
 	 */
 	for (i = 0; i < BUCKETS; ++i) {
 		table.list[i].head = NULL;
+		table.list[i].length = 0;
 		pthread_mutex_init(&table.list[i % BUCKETS].mutex, NULL);
 	}
 
@@ -76,6 +92,8 @@ int main(void)
 		 * To check the collision, which should happen at bucket 0.
 		 */
 		if (i == (total_data - 1))
+			thread_args[i].key = BUCKETS * 2;
+		else if (i == (total_data - 2))
 			thread_args[i].key = BUCKETS;
 		else
 			thread_args[i].key = i;
@@ -117,9 +135,69 @@ int main(void)
 		}
 	}
 
-	for (i = 0; i < BUCKETS; ++i) {
-		struct node_st *cursor, *placeholder_cursor;
+	thread_id_key = 0;
+	list_len = table.list[lookup_bucket].length;
+	struct thread_lookup_args_st thread_lookup_args[list_len];
+	for (i = 0, cursor = table.list[lookup_bucket].head; i < list_len; ++i) {
+		thread_lookup_args[i].node = cursor;
+		thread_lookup_args[i].thread_id_key = &thread_id_key;
+		thread_lookup_args[i].lookup_key = lookup_key;
+		thread_lookup_args[i].mutex = &table.list[lookup_bucket].mutex;
 
+		retval = pthread_create(
+			thread_ids + i,
+			NULL,
+			thread_lookup_main,
+			thread_lookup_args + i
+		);
+		if (retval) {
+			list_len = i;
+			print_err(
+				retval,
+				__LINE__,
+				"pthread_create()"
+			);
+			break;
+		}
+
+		cursor = cursor->next;
+		if (!cursor)
+			break;
+	}
+
+	/*
+	 * Still not sure what would happen if the list length is more than the number
+	 * of CPU cores.
+	 */
+	for (i = 0; i < list_len; ++i) {
+		retval = pthread_join(
+			thread_ids[i],
+			NULL
+		);
+		if (retval) {
+			dprintf(2, "Iteration %u ", i);
+			print_err(
+				retval,
+				__LINE__,
+				"pthread_join()"
+			);
+
+			/*
+			 * There might be some problem if we immediately
+			 * break before waiting for all sub-threads to finish.
+			 * For example, potential memory leak from the
+			 * sub-threads' stack.
+			 */
+			continue;
+		}
+	}
+
+	if (thread_id_key)
+		printf("Key %u found in thread ID %lu\n", lookup_key, thread_id_key);
+	else
+		printf("Key %u not found\n", lookup_key);
+
+	for (i = 0; i < BUCKETS; ++i) {
 		retval = pthread_mutex_destroy(&table.list[i].mutex);
 		if (retval) {
 			print_err(retval, __LINE__, "pthread_mutex_destroy()");
@@ -194,6 +272,40 @@ static void *thread_insert_main(void *params)
 	return NULL;
 }
 
+static void *thread_lookup_main(void *params)
+{
+	int retval;
+
+	struct thread_lookup_args_st *args = params;
+
+	if (args->node->key == args->lookup_key) {
+		retval = pthread_mutex_lock(args->mutex);
+		if (retval) {
+			print_err(
+				retval,
+				__LINE__,
+				"pthread_mutex_lock()"
+			);
+			return NULL;
+		}
+
+		*args->thread_id_key = pthread_self();
+		printf("thread_id_key: %lu\n", *args->thread_id_key);
+
+		retval = pthread_mutex_unlock(args->mutex);
+		if (retval) {
+			print_err(
+				retval,
+				__LINE__,
+				"pthread_mutex_unlock()"
+			);
+			return NULL;
+		}
+	}
+
+	return NULL;
+}
+
 static int hash_insert(struct list_st *list, unsigned key)
 {
 	struct node_st *new_node = malloc(sizeof(*new_node) * 1);
@@ -205,6 +317,7 @@ static int hash_insert(struct list_st *list, unsigned key)
 	new_node->key = key;
 	new_node->next = list->head;
 	list->head = new_node;
+	++(list->length);
 
 	return 0;
 }
