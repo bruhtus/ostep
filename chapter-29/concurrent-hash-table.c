@@ -256,9 +256,10 @@ static void *thread_insert_main(void *params)
 			bucket_num,
 			args->key
 		);
-		return NULL;
+		goto unlock;
 	}
 
+unlock:
 	retval = pthread_mutex_unlock(args->mutex);
 	if (retval) {
 		print_err(
