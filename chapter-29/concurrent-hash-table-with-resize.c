@@ -68,13 +68,13 @@ int main(void)
 {
 	const char *retkey;
 	struct hash_table_st table;
-	char input_key[10]; // For example: bucket16.
 	unsigned i, total_data;
 	int retval;
 
 	total_data = 16;
 	pthread_t thread_ids[total_data];
 	struct thread_set_entry_args_st thread_set_entry_args[total_data];
+	char input_key[total_data][10]; // For example: bucket16.
 
 	retval = ht_init(&table, total_data);
 	if (retval == -1)
@@ -84,21 +84,21 @@ int main(void)
 
 	for (i = 0; i < total_data; ++i) {
 		retval = snprintf(
-			input_key,
-			ARRAY_LEN(input_key),
+			input_key[i],
+			ARRAY_LEN(input_key[i]),
 			"bucket%d",
 			i
 		);
 		if (retval < 0) {
 			print_err(errno, __LINE__, "snprintf()");
 			goto cleanup;
-		} else if (retval >= (int)ARRAY_LEN(input_key)) {
+		} else if (retval >= (int)ARRAY_LEN(input_key[i])) {
 			dprintf(2, "input_key overflow!\n");
 			goto cleanup;
 		}
 
 		thread_set_entry_args[i].entries = table.entries;
-		thread_set_entry_args[i].key = input_key;
+		thread_set_entry_args[i].key = input_key[i];
 		thread_set_entry_args[i].filled = &table.filled;
 		thread_set_entry_args[i].mutex = &mutex;
 		thread_set_entry_args[i].capacity = table.capacity;
@@ -129,7 +129,7 @@ int main(void)
 		}
 	}
 
-	retval = ht_get(&table, "bucket15", &retkey);
+	retval = ht_get(&table, "bucket8", &retkey);
 	switch (retval) {
 		case -1:
 			dprintf(2, "Key %s not found\n", retkey);
