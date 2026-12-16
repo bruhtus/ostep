@@ -9,6 +9,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <pthread.h>
+#include <limits.h>
 
 #include "../libs-local/utils.h"
 
@@ -36,11 +37,9 @@ struct hash_table_st {
 };
 
 struct thread_set_entry_args_st {
-	struct hash_table_entry_st *entries;
+	struct hash_table_st *table;
 	const char *key;
-	unsigned *filled;
 	pthread_mutex_t *mutex;
-	unsigned capacity;
 	int value;
 };
 
@@ -55,6 +54,9 @@ static int ht_get(
 	const char *const,
 	const char **
 );
+
+static int ht_set(struct hash_table_st *const, const char *const, int);
+static int ht_expand(struct hash_table_st *const);
 
 static int ht_set_entry(
 	struct hash_table_entry_st *,
@@ -97,11 +99,9 @@ int main(void)
 			goto cleanup;
 		}
 
-		thread_set_entry_args[i].entries = table.entries;
+		thread_set_entry_args[i].table = &table;
 		thread_set_entry_args[i].key = input_key[i];
-		thread_set_entry_args[i].filled = &table.filled;
 		thread_set_entry_args[i].mutex = &mutex;
-		thread_set_entry_args[i].capacity = table.capacity;
 		thread_set_entry_args[i].value = i;
 
 		retval = pthread_create(
@@ -140,6 +140,9 @@ int main(void)
 	}
 
 cleanup:
+	/*
+	 * Table capacity might exceed total data because of expansion.
+	 */
 	for (i = 0; i < table.capacity; ++i)
 		free(table.entries[i].key);
 
@@ -167,17 +170,11 @@ static void *thread_set_entry(void *params)
 		return NULL;
 	}
 
-	retval = ht_set_entry(
-		args->entries,
-		args->key,
-		args->filled,
-		args->capacity,
-		args->value
-	);
+	retval = ht_set(args->table, args->key, args->value);
 	if (retval == -1) {
 		dprintf(
 			2,
-			"ht_set_entry() failed to insert key %s",
+			"ht_set() failed to insert key %s",
 			args->key
 		);
 		goto unlock;
@@ -247,7 +244,7 @@ static int ht_init(struct hash_table_st *table, unsigned capacity)
 	 */
 	table->entries = calloc(capacity, sizeof(*table->entries));
 	if (!table->entries) {
-		print_err(errno, __LINE__, "malloc()");
+		print_err(errno, __LINE__, "calloc()");
 		return -1;
 	}
 
@@ -317,6 +314,122 @@ static int ht_get(
 
 /*
  * Return -1 means error.
+ */
+static int ht_set(
+	struct hash_table_st *const table,
+	const char *const key,
+	int value
+)
+{
+	int retval;
+
+	/*
+	 * Reserve negative number for error code.
+	 */
+	if (value < 0) {
+		dprintf(2, "value %d is less than zero\n", value);
+		retval = -1;
+		goto exit;
+	}
+
+	if (table->filled >= (table->capacity / 2)) {
+		retval = ht_expand(table);
+		if (retval < 0) {
+			dprintf(2, "ht_expand() failed (line %d)\n", __LINE__);
+			goto exit;
+		}
+	}
+
+	retval = ht_set_entry(
+		table->entries,
+		key,
+		&table->filled,
+		table->capacity,
+		value
+	);
+	if (retval == -1) {
+		dprintf(2, "ht_set_entry() failed (line %d)\n", __LINE__);
+		goto exit;
+	}
+
+exit:
+	return retval;
+}
+
+/*
+ * Return -1 means normal error.
+ * Return -2 means unsigned wrapping.
+ */
+static int ht_expand(struct hash_table_st *const table)
+{
+	unsigned i;
+	int retval;
+
+	/*
+	 * Reference:
+	 * https://cmu-sei.github.io/secure-coding-standards/sei-cert-c-coding-standard/rules/integers-int/int30-c/
+	 */
+	if (table->capacity > (UINT_MAX / 2)) {
+		dprintf(
+			2,
+			"capacity %u exceed max value (line %d)\n",
+			table->capacity,
+			__LINE__
+		);
+		retval = -2;
+		goto exit;
+	}
+
+	unsigned new_capacity = table->capacity * 2;
+
+	/*
+	 * I assumed we need to create new allocation instead of using realloc()
+	 * because we need to recalculate new hash, as the capacity increase (?).
+	 */
+	struct hash_table_entry_st *new_entries = calloc(
+		new_capacity,
+		sizeof(*new_entries)
+	);
+	if (!new_entries) {
+		print_err(errno, __LINE__, "calloc()");
+		retval = -1;
+		goto exit;
+	}
+
+	for (i = 0; i < table->capacity; ++i) {
+		struct hash_table_entry_st entry = table->entries[i];
+		if (entry.key != NULL) {
+			retval = ht_set_entry(
+				new_entries,
+				entry.key,
+				NULL,
+				new_capacity,
+				entry.value
+			);
+			if (retval == -1) {
+				dprintf(2, "ht_set_entry() failed (line %d\n)", __LINE__);
+				goto move_entry_failed;
+			}
+
+			free(entry.key);
+		}
+	}
+
+	free(table->entries);
+
+	table->entries = new_entries;
+	table->capacity = new_capacity;
+
+	return 0;
+
+move_entry_failed:
+	free(new_entries);
+exit:
+	return retval;
+}
+
+/*
+ * Return -1 means error.
  * Return 0 means update existing value.
  * Return 1 means add new value.
  */
@@ -332,11 +445,6 @@ static int ht_set_entry(
 	unsigned i, current_index;
 
 	int retval = -1;
-
-	if (!filled) {
-		dprintf(2, "filled can not be NULL\n");
-		goto exit;
-	}
 
 	/*
 	 * Reserve negative number for error code.
@@ -399,7 +507,11 @@ static int ht_set_entry(
 	 */
 	memcpy(current_key, key, key_len);
 
-	++(*filled);
+	/*
+	 * This is to prevent increasing filled count when we expand the hash table.
+	 */
+	if (filled != NULL)
+		++(*filled);
 
 	entries[current_index].key = current_key;
 	entries[current_index].value = value;
