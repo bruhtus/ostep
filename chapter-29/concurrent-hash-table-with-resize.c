@@ -92,11 +92,13 @@ int main(void)
 			i
 		);
 		if (retval < 0) {
+			total_data = i;
 			print_err(errno, __LINE__, "snprintf()");
-			goto cleanup;
+			break;
 		} else if (retval >= (int)ARRAY_LEN(input_key[i])) {
+			total_data = i;
 			dprintf(2, "input_key overflow!\n");
-			goto cleanup;
+			break;
 		}
 
 		thread_set_entry_args[i].table = &table;
@@ -125,7 +127,7 @@ int main(void)
 				__LINE__,
 				"pthread_join()"
 			);
-			return 69;
+			goto cleanup;
 		}
 	}
 
