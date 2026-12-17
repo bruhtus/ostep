@@ -1,3 +1,5 @@
+#define _GNU_SOURCE
+
 /*
  * This hash table implementation didn't have resize capabilities, and using
  * number as a key.
@@ -6,9 +8,12 @@
  * - OSTEP chapter 29
  * - https://www.interviewcake.com/concept/python/hash-map
  */
+#include <errno.h>
+#include <sched.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <pthread.h>
+#include <unistd.h>
 
 #include "../libs-local/utils.h"
 
@@ -51,16 +56,34 @@ int main(void)
 {
 	struct node_st *cursor, *placeholder_cursor;
 	struct hash_table_st table;
+	pthread_attr_t pthread_attr;
 	pthread_t thread_id_key;
+	cpu_set_t cpu_set;
 	unsigned i, list_len, total_data, lookup_key, lookup_bucket;
 	int retval;
 
-	total_data = 16;
+	total_data = 34;
 	pthread_t thread_ids[total_data];
 	struct thread_insert_args_st thread_args[total_data];
 
 	lookup_key = 101;
 	lookup_bucket = lookup_key % BUCKETS;
+
+	long num_cpus = sysconf(_SC_NPROCESSORS_ONLN);
+	if (num_cpus == -1) {
+		perror("sysconf() failed");
+		return 42;
+	}
+
+	retval = pthread_attr_init(&pthread_attr);
+	if (retval) {
+		print_err(
+			retval,
+			__LINE__,
+			"pthread_attr_init()"
+		);
+		return 69;
+	}
 
 	/*
 	 * Each bucket use a list to prevent "collision", which is when
@@ -90,11 +113,10 @@ int main(void)
 	for (i = 0; i < total_data; ++i) {
 		/*
 		 * To check the collision, which should happen at bucket 0.
+		 * Be careful of unsigned wrapping.
 		 */
-		if (i == (total_data - 1))
-			thread_args[i].key = BUCKETS * 2;
-		else if (i == (total_data - 2))
-			thread_args[i].key = BUCKETS;
+		if (i < 18)
+			thread_args[i].key = BUCKETS * i;
 		else
 			thread_args[i].key = i;
 
@@ -144,9 +166,40 @@ int main(void)
 		thread_lookup_args[i].lookup_key = lookup_key;
 		thread_lookup_args[i].mutex = &table.list[lookup_bucket].mutex;
 
+		/*
+		 * Use modulo to make sure that the assignment of CPU cores is within
+		 * the number of CPU cores available in the system.
+		 */
+		CPU_ZERO(&cpu_set);
+		CPU_SET(i % num_cpus, &cpu_set);
+
+		retval = pthread_attr_setaffinity_np(
+			&pthread_attr,
+			sizeof(cpu_set),
+			&cpu_set
+		);
+		if (retval) {
+			list_len = i;
+			dprintf(2, "Iteration %u ", i);
+			print_err(
+				retval,
+				__LINE__,
+				"pthread_attr_setaffinity_np()"
+			);
+			break;
+		}
+
+		/*
+		 * Reusing the same pthread attribute object is fine because we are only
+		 * using that as reference to create a thread, so there is no effect on
+		 * the created thread if we change the object value.
+		 *
+		 * Reference:
+		 * https://stackoverflow.com/a/13437862
+		 */
 		retval = pthread_create(
 			thread_ids + i,
-			NULL,
+			&pthread_attr,
 			thread_lookup_main,
 			thread_lookup_args + i
 		);
@@ -165,10 +218,6 @@ int main(void)
 			break;
 	}
 
-	/*
-	 * Still not sure what would happen if the list length is more than the number
-	 * of CPU cores.
-	 */
 	for (i = 0; i < list_len; ++i) {
 		retval = pthread_join(
 			thread_ids[i],
@@ -196,6 +245,16 @@ int main(void)
 		printf("Key %u found in thread ID %lu\n", lookup_key, thread_id_key);
 	else
 		printf("Key %u not found\n", lookup_key);
+
+	retval = pthread_attr_destroy(&pthread_attr);
+	if (retval) {
+		print_err(
+			retval,
+			__LINE__,
+			"pthread_attr_destroy()"
+		);
+		return 69;
+	}
 
 	for (i = 0; i < BUCKETS; ++i) {
 		retval = pthread_mutex_destroy(&table.list[i].mutex);
@@ -278,6 +337,18 @@ static void *thread_lookup_main(void *params)
 	int retval;
 
 	struct thread_lookup_args_st *args = params;
+
+	int current_cpu = sched_getcpu();
+	if (current_cpu == -1) {
+		print_err(
+			errno,
+			__LINE__,
+			"sched_getcpu()"
+		);
+		return NULL;
+	}
+
+	printf("CPU: %d, key: %u\n", current_cpu, args->node->key);
 
 	if (args->node->key == args->lookup_key) {
 		retval = pthread_mutex_lock(args->mutex);
